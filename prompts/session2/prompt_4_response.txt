@@ -1,0 +1,40 @@
+Created `src/lib/seed.js` and successfully ran it twice to confirm repeatability.
+
+### Seeded data
+
+| Record | Count |
+|---|---:|
+| Clients | 4 |
+| Active projects | 4 |
+| Completed projects | 4 |
+| Invoices | 12 |
+| Line items | 30 |
+
+### Invoice status breakdown
+
+| Status | Count |
+|---|---:|
+| Draft | 2 |
+| Sent | 2 |
+| Paid | 5 |
+| Overdue | 2 |
+| Void | 1 |
+
+Overdue invoices are derived from past-due sent invoices, and void invoices use `cancelled`, consistent with the existing schema.
+
+### Verification
+
+- All eight projects have invoices.
+- Every invoice contains 2–4 line items.
+- Hourly rates range from €65 to €105.
+- Invoice dates span the last six months.
+- Foreign key and database integrity checks passed.
+- ESLint passed.
+
+To reseed the database, run:
+
+```bash
+node src/lib/seed.js
+```
+
+**Warning:** Running this script clears all existing data in the four tables before inserting fresh seed data.

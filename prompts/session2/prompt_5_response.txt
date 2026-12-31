@@ -1,0 +1,64 @@
+All three SQL queries executed successfully against `invoice-tracker.db`.
+
+## 1. Row counts
+
+| Table | Rows |
+|---|---:|
+| `clients` | 4 |
+| `projects` | 8 |
+| `invoices` | 12 |
+| `invoice_line_items` | 30 |
+| **Total** | **54** |
+
+## 2. Sample invoice
+
+### INV-0007
+
+| Field | Value |
+|---|---|
+| Client | Fernhill Architecture |
+| Project | Portfolio redesign |
+| Status | Paid |
+| Issue date | 22 Oct 2026 |
+| Due date | 21 Nov 2026 |
+| Paid date | 7 Nov 2026 |
+| Currency | EUR |
+
+### Line items
+
+| Description | Hours | Unit price | Amount |
+|---|---:|---:|---:|
+| Project gallery development | 14 | €85.00 | €1,190.00 |
+| Image optimisation | 4 | €85.00 | €340.00 |
+| Content migration | 6.5 | €85.00 | €552.50 |
+| Launch support | 2 | €85.00 | €170.00 |
+| **Subtotal** | **26.5** | | **€2,252.50** |
+| Tax (0%) | | | €0.00 |
+| **Total** | | | **€2,252.50** |
+
+The total was calculated directly in SQL using integer cents and quantities stored in hundredths.
+
+## 3. Invoice breakdown by status
+
+As of 31 December 2026:
+
+| Status | Count | Percentage |
+|---|---:|---:|
+| Draft | 2 | 16.7% |
+| Sent | 2 | 16.7% |
+| Paid | 5 | 41.7% |
+| Overdue | 2 | 16.7% |
+| Cancelled (Void) | 1 | 8.3% |
+| **Total** | **12** | **100%** |
+
+Overdue status was calculated dynamically using the following SQL logic:
+
+```sql
+CASE
+    WHEN status = 'sent' AND due_date < date('now')
+    THEN 'overdue'
+    ELSE status
+END
+```
+
+**All results match the expected seed data.** The relationships, invoice calculations and status derivation are working correctly. No database records were modified.

@@ -1,0 +1,7 @@
+Create the database module at src/lib/db.js that:
+    - Opens a SQLite database file at the project root called invoice-tracker.db
+    - Enables WAL mode for better performance
+    - Enables foreign key enforcement - this is critical, do not skip it
+    - Exports the database instance as the default export
+
+Do not create any other files yet.

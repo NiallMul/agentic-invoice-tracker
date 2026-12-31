@@ -1,0 +1,4 @@
+Run SQL queries to confirm:
+    - How many rows are in each table
+    - One sample invoice with its line items and calculated total
+    - The breakdown of invoices by status
