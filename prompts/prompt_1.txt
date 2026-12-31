@@ -1,0 +1,10 @@
+I am building a Freelancer Invoice Tracker using Next.js 16 with App Router and better-sqlite3 for the database.
+
+The app needs to manage clients, projects, and invoices. 
+Invoices have line items. Each invoice belongs to a project, each project belongs to a client.
+
+Before writing any code, I want you to:
+	1. Propose a complete database schema - tables, columns, relationships and any constraints worth including.
+	2. Propose the full page structure - every route the app needs, what each page shows,and how they connect.
+	3. Recommend a build order - which parts to build first and why.
+Do not write any code. Give me a plan I can review and approve before we start building.

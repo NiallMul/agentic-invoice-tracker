@@ -1,0 +1,1115 @@
+# Freelancer Invoice Tracker — Application Plan
+
+**Technology stack:** Next.js 16 (App Router), TypeScript, better-sqlite3, SQLite.
+
+I recommend building this as a single-user application initially, with a relational database, server-side data access, and a dashboard that gives the freelancer an immediate overview of their finances.
+
+The application should follow a straightforward hierarchy:
+
+```text
+Client
+ └── Project
+      └── Invoice
+           └── Invoice Line Item
+```
+
+A client can have multiple projects, a project can have multiple invoices, and an invoice can have multiple line items.
+
+---
+
+# 1. Database Schema
+
+I recommend **five tables** for the initial version.
+
+| Table | Purpose |
+|---|---|
+| `clients` | Stores customer and billing information |
+| `projects` | Stores work undertaken for clients |
+| `invoices` | Stores invoice details and payment status |
+| `invoice_items` | Stores individual billable items |
+| `settings` | Stores the freelancer's business and invoicing preferences |
+
+## 1.1 Entity Relationship Diagram
+
+```mermaid
+erDiagram
+    CLIENTS ||--o{ PROJECTS : owns
+    PROJECTS ||--o{ INVOICES : contains
+    INVOICES ||--o{ INVOICE_ITEMS : includes
+
+    CLIENTS {
+        INTEGER id PK
+        TEXT name
+        TEXT email
+        TEXT company
+        TEXT phone
+        TEXT address
+        TEXT notes
+        TEXT created_at
+        TEXT updated_at
+    }
+
+    PROJECTS {
+        INTEGER id PK
+        INTEGER client_id FK
+        TEXT name
+        TEXT description
+        TEXT status
+        INTEGER hourly_rate
+        TEXT start_date
+        TEXT end_date
+        TEXT created_at
+        TEXT updated_at
+    }
+
+    INVOICES {
+        INTEGER id PK
+        INTEGER project_id FK
+        TEXT invoice_number UK
+        TEXT status
+        TEXT issue_date
+        TEXT due_date
+        TEXT paid_date
+        TEXT currency
+        INTEGER tax_rate
+        TEXT notes
+        TEXT payment_terms
+        TEXT seller_snapshot
+        TEXT client_snapshot
+        TEXT created_at
+        TEXT updated_at
+    }
+
+    INVOICE_ITEMS {
+        INTEGER id PK
+        INTEGER invoice_id FK
+        TEXT description
+        INTEGER quantity
+        INTEGER unit_price
+        INTEGER position
+    }
+
+    SETTINGS {
+        INTEGER id PK
+        TEXT business_name
+        TEXT email
+        TEXT phone
+        TEXT address
+        TEXT tax_number
+        TEXT default_currency
+        INTEGER default_tax_rate
+        INTEGER payment_due_days
+        TEXT invoice_prefix
+        INTEGER next_invoice_number
+        TEXT payment_details
+    }
+```
+
+## 1.2 Clients Table
+
+Stores the freelancer's customers.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | INTEGER | Primary key | Unique client identifier |
+| `name` | TEXT | Required | Contact person's name |
+| `email` | TEXT | Required | Billing email |
+| `company` | TEXT | Optional | Company name |
+| `phone` | TEXT | Optional | Contact number |
+| `address` | TEXT | Optional | Billing address |
+| `notes` | TEXT | Optional | Internal notes |
+| `created_at` | TEXT | Required, default current timestamp | Creation date |
+| `updated_at` | TEXT | Required | Last modification date |
+
+**Relationships**
+
+- One client can have many projects.
+- A client with existing projects cannot be deleted.
+
+I would allow duplicate email addresses because multiple clients may share a billing department.
+
+## 1.3 Projects Table
+
+Groups work and invoices under a specific client.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | INTEGER | Primary key | Unique project identifier |
+| `client_id` | INTEGER | Required, foreign key | Associated client |
+| `name` | TEXT | Required | Project name |
+| `description` | TEXT | Optional | Scope of work |
+| `status` | TEXT | Required, default `active` | Project lifecycle |
+| `hourly_rate` | INTEGER | Optional, ≥ 0 | Default rate in minor currency units |
+| `start_date` | TEXT | Optional | Project start date |
+| `end_date` | TEXT | Optional | Project end date |
+| `created_at` | TEXT | Required | Creation timestamp |
+| `updated_at` | TEXT | Required | Last modification timestamp |
+
+### Project statuses
+
+| Status | Meaning |
+|---|---|
+| `active` | Work is ongoing |
+| `on_hold` | Work is temporarily paused |
+| `completed` | Work has finished |
+| `cancelled` | Project was cancelled |
+
+**Additional constraints**
+
+- The client must exist.
+- The end date cannot precede the start date.
+- A project with existing invoices cannot be deleted.
+- A project cannot be reassigned to another client once it has issued invoices.
+
+## 1.4 Invoices Table
+
+The central table of the application.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | INTEGER | Primary key | Internal identifier |
+| `project_id` | INTEGER | Required, foreign key | Associated project |
+| `invoice_number` | TEXT | Required, unique | Human-readable invoice number |
+| `status` | TEXT | Required, default `draft` | Invoice lifecycle |
+| `issue_date` | TEXT | Required | Invoice issue date |
+| `due_date` | TEXT | Required | Payment deadline |
+| `paid_date` | TEXT | Optional | Actual payment date |
+| `currency` | TEXT | Required | Currency code, e.g. EUR |
+| `tax_rate` | INTEGER | Required, default 0 | Tax rate in basis points |
+| `notes` | TEXT | Optional | Customer-facing notes |
+| `payment_terms` | TEXT | Optional | Payment instructions and terms |
+| `seller_snapshot` | TEXT | Required when issued | Freelancer billing details as JSON |
+| `client_snapshot` | TEXT | Required when issued | Client billing details as JSON |
+| `created_at` | TEXT | Required | Creation timestamp |
+| `updated_at` | TEXT | Required | Last modification timestamp |
+
+### Invoice statuses
+
+| Status | Stored in database? | Meaning |
+|---|---|---|
+| `draft` | Yes | Being prepared |
+| `sent` | Yes | Issued and awaiting payment |
+| `paid` | Yes | Payment received |
+| `overdue` | No, calculated | Sent invoice past its due date |
+| `cancelled` | Yes | Invoice has been voided |
+
+I recommend calculating **overdue** dynamically. An invoice becomes overdue automatically when its due date passes and its stored status is still `sent`.
+
+This avoids needing a scheduled background job to update invoice statuses.
+
+### Invoice lifecycle
+
+```mermaid
+flowchart LR
+    A[Draft] --> B[Sent]
+    B --> C[Paid]
+    B -. Due date passes .-> D[Overdue]
+    D --> C
+    A --> E[Cancelled]
+    B --> E
+    D --> E
+```
+
+### Additional constraints
+
+- Invoice numbers must be unique.
+- Due dates cannot precede issue dates.
+- Paid invoices must have a payment date.
+- Unpaid invoices must have no payment date.
+- An invoice must have at least one line item before being sent.
+- Only draft invoices can be freely edited or deleted.
+- Issued invoices retain their original billing information.
+
+### Why store billing snapshots?
+
+Suppose a client changes their company name or address six months after receiving an invoice.
+
+Previously issued invoices should retain the original billing information. Saving a snapshot when an invoice is issued protects that historical record.
+
+## 1.5 Invoice Items Table
+
+Stores the individual services or products being billed.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | INTEGER | Primary key | Unique line item identifier |
+| `invoice_id` | INTEGER | Required, foreign key | Parent invoice |
+| `description` | TEXT | Required | Description of work |
+| `quantity` | INTEGER | Required, > 0 | Quantity in hundredths |
+| `unit_price` | INTEGER | Required, ≥ 0 | Price per unit in minor currency units |
+| `position` | INTEGER | Required, ≥ 0 | Display order |
+
+**Relationships**
+
+- Each line item belongs to exactly one invoice.
+- Deleting a draft invoice automatically deletes its line items.
+- Display positions should be unique within an invoice.
+
+### Example invoice
+
+| Description | Quantity | Unit price | Total |
+|---|---:|---:|---:|
+| Website development | 10 | €60.00 | €600.00 |
+| UI design | 4 | €50.00 | €200.00 |
+| Deployment | 1 | €100.00 | €100.00 |
+| | | **Subtotal** | **€900.00** |
+| | | Tax (20%) | €180.00 |
+| | | **Total** | **€1,080.00** |
+
+## 1.6 Settings Table
+
+Stores the freelancer's own business details and invoice defaults.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `id` | INTEGER | Primary key, fixed at 1 | Single settings record |
+| `business_name` | TEXT | Required | Freelancer or business name |
+| `email` | TEXT | Required | Business email |
+| `phone` | TEXT | Optional | Business phone |
+| `address` | TEXT | Optional | Business address |
+| `tax_number` | TEXT | Optional | VAT or tax registration number |
+| `default_currency` | TEXT | Default `EUR` | Default invoice currency |
+| `default_tax_rate` | INTEGER | Default 0 | Default tax in basis points |
+| `payment_due_days` | INTEGER | Default 30, ≥ 0 | Default payment period |
+| `invoice_prefix` | TEXT | Default `INV-` | Invoice numbering prefix |
+| `next_invoice_number` | INTEGER | Default 1, > 0 | Next available sequence number |
+| `payment_details` | TEXT | Optional | Bank details and payment instructions |
+
+Example generated invoice numbers:
+
+- INV-0001
+- INV-0002
+- INV-0003
+
+Invoice number allocation should happen within a database transaction to prevent duplicate numbers.
+
+---
+
+## 1.7 Important Database Design Decisions
+
+### Store monetary values as integers
+
+SQLite monetary values should be stored in the currency's smallest unit to avoid floating-point rounding errors.
+
+| Displayed amount | Stored value |
+|---|---:|
+| €10.00 | 1000 |
+| €49.99 | 4999 |
+| €125.50 | 12550 |
+
+Similarly, quantities can be stored in hundredths to support fractional hours.
+
+| Displayed quantity | Stored value |
+|---|---:|
+| 1 | 100 |
+| 1.5 | 150 |
+| 2.75 | 275 |
+
+A tax rate of 23% would be stored as 2300 basis points.
+
+### Calculate invoice totals
+
+I recommend deriving invoice totals from the line items instead of maintaining separate subtotal, tax amount and total columns.
+
+- **Line total** = Quantity × Unit price
+- **Subtotal** = Sum of line totals
+- **Tax** = Subtotal × Tax rate
+- **Total** = Subtotal + Tax
+
+Round each line total and the invoice tax to the nearest minor currency unit using a consistent rounding rule.
+
+This prevents stored totals from becoming inconsistent with line items.
+
+### Foreign key deletion rules
+
+| Parent | Child | On deletion |
+|---|---|---|
+| Client | Projects | Restrict |
+| Project | Invoices | Restrict |
+| Invoice | Invoice items | Cascade |
+
+SQLite foreign key enforcement should be explicitly enabled on every database connection.
+
+### Recommended indexes
+
+| Column | Purpose |
+|---|---|
+| `clients.name` | Client lookup |
+| `projects.client_id` | Find projects belonging to a client |
+| `projects.status` | Filter projects |
+| `invoices.project_id` | Find invoices belonging to a project |
+| `invoices.invoice_number` | Unique invoice lookup |
+| `invoices.status, due_date` | Find unpaid and overdue invoices |
+| `invoices.issue_date` | Date filtering and reporting |
+| `invoice_items.invoice_id, position` | Retrieve ordered line items |
+
+Dates should use ISO 8601 formatting, with calendar dates stored as `YYYY-MM-DD` and timestamps stored consistently in UTC.
+
+---
+
+# 2. Application Page Structure
+
+I recommend a persistent sidebar with five main navigation sections.
+
+```text
+Freelancer Invoice Tracker
+│
+├── Dashboard
+├── Clients
+├── Projects
+├── Invoices
+│
+└── Settings
+```
+
+The dashboard should be the landing page.
+
+## 2.1 Complete Route Map
+
+| Route | Page | Purpose |
+|---|---|---|
+| `/` | Dashboard | Financial and activity overview |
+| `/clients` | Clients list | Browse and manage clients |
+| `/clients/new` | New client | Create a client |
+| `/clients/[id]` | Client details | View client and related work |
+| `/clients/[id]/edit` | Edit client | Update client information |
+| `/projects` | Projects list | Browse and filter projects |
+| `/projects/new` | New project | Create a project |
+| `/projects/[id]` | Project details | View project and related invoices |
+| `/projects/[id]/edit` | Edit project | Update project information |
+| `/invoices` | Invoices list | Browse, search and filter invoices |
+| `/invoices/new` | New invoice | Create an invoice with line items |
+| `/invoices/[id]` | Invoice details | View and manage an invoice |
+| `/invoices/[id]/edit` | Edit invoice | Modify a draft invoice |
+| `/invoices/[id]/print` | Printable invoice | Print or save as PDF |
+| `/settings` | Settings | Manage business details and defaults |
+
+**Total: 15 page routes.**
+
+Delete confirmations and simple status changes can use dialogs, so they do not require dedicated pages.
+
+---
+
+## 2.2 Dashboard — `/`
+
+The dashboard should answer three questions immediately.
+
+- How much money have I earned?
+- How much money am I owed?
+- Which invoices need my attention?
+
+### Suggested layout
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ Dashboard                                    + New Invoice   │
+├──────────────┬──────────────┬──────────────┬─────────────────┤
+│ Paid Revenue │ Outstanding  │ Overdue      │ Active Projects │
+│ €12,450.00   │ €3,200.00    │ €850.00      │ 6               │
+└──────────────┴──────────────┴──────────────┴─────────────────┘
+
+┌─────────────────────────────────┬────────────────────────────┐
+│ Revenue over time               │ Invoice breakdown          │
+│                                 │                            │
+│ Monthly revenue chart           │ Paid / Sent / Overdue      │
+│                                 │                            │
+└─────────────────────────────────┴────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────┐
+│ Overdue Invoices                                  View all   │
+│ Invoice #    Client           Due Date       Amount           │
+└──────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────┐
+│ Recent Invoices                                   View all   │
+│ Invoice #    Client       Status       Date       Amount      │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### Dashboard features
+
+- Total paid revenue based on payment dates.
+- Total outstanding amount, including overdue invoices.
+- Total overdue amount.
+- Active project count.
+- Monthly revenue chart.
+- Recent invoices.
+- Overdue invoice list.
+- Quick actions for creating clients, projects and invoices.
+
+Financial cards should link directly to the relevant filtered invoice lists. Different currencies should be reported separately.
+
+---
+
+## 2.3 Clients
+
+### `/clients` — Clients list
+
+Displays a searchable table.
+
+| Client | Company | Email | Projects | Outstanding | Actions |
+|---|---|---|---:|---:|---|
+| John Smith | Acme Ltd | john@example.com | 3 | €1,200 | View / Edit |
+| Sarah Jones | Studio Co | sarah@example.com | 2 | €500 | View / Edit |
+
+Features:
+
+- Search by name, company or email.
+- Add client button.
+- Sort clients.
+- View, edit and delete actions.
+- Empty state for first-time users.
+
+### `/clients/new` — Create client
+
+Form containing:
+
+- Contact name
+- Company name
+- Email
+- Phone
+- Billing address
+- Internal notes
+
+After saving, redirect to the new client's details page.
+
+### `/clients/[id]` — Client details
+
+Displays:
+
+- Contact and billing information.
+- Total invoiced.
+- Total paid.
+- Outstanding balance.
+- Associated projects.
+- All invoices across those projects.
+- Internal notes.
+
+Available actions:
+
+- Edit client.
+- Delete client when permitted.
+- Create project for this client.
+- Create invoice using one of this client's projects.
+
+### `/clients/[id]/edit` — Edit client
+
+Reuses the client creation form with existing values populated.
+
+---
+
+## 2.4 Projects
+
+### `/projects` — Projects list
+
+| Project | Client | Status | Invoices | Total billed | Actions |
+|---|---|---|---:|---:|---|
+| Website redesign | Acme Ltd | Active | 3 | €2,400 | View / Edit |
+| Brand identity | Studio Co | Completed | 2 | €1,500 | View / Edit |
+
+Features:
+
+- Search by project name.
+- Filter by client.
+- Filter by status.
+- Create project.
+- View, edit and delete actions.
+
+### `/projects/new` — Create project
+
+Form containing:
+
+- Client selector.
+- Project name.
+- Description.
+- Status.
+- Default hourly rate.
+- Start date.
+- End date.
+
+When accessed from a client details page, the client should be preselected.
+
+### `/projects/[id]` — Project details
+
+Displays:
+
+- Project name and description.
+- Linked client.
+- Status and dates.
+- Hourly rate.
+- Total billed.
+- Total paid.
+- Outstanding balance.
+- Associated invoices.
+
+Available actions:
+
+- Edit project.
+- Change project status.
+- Create an invoice for this project.
+- Delete project when permitted.
+
+### `/projects/[id]/edit` — Edit project
+
+Reuses the project form with existing values populated.
+
+---
+
+## 2.5 Invoices
+
+This is the most important section of the application.
+
+### `/invoices` — Invoices list
+
+```text
+Invoices                                      + New Invoice
+
+[All] [Draft] [Sent] [Paid] [Overdue] [Cancelled]
+
+[Search invoices...]  [Client ▼] [Project ▼] [Date range ▼]
+
+Invoice #   Client       Project       Due Date    Status    Total
+INV-0005    Acme Ltd     Website       15 Aug      Sent      €800
+INV-0004    Studio Co    Branding      10 Aug      Overdue   €500
+INV-0003    Acme Ltd     Maintenance   01 Aug      Paid      €300
+```
+
+Features:
+
+- Search by invoice number, client or project.
+- Filter by status.
+- Filter by client and project.
+- Filter by date range.
+- Sort by amount, date or invoice number.
+- Pagination.
+- Colour-coded status badges.
+- Quick action to mark an invoice as paid.
+- Print invoice.
+
+I recommend keeping filters in URL search parameters so filtered views can be bookmarked and linked from the dashboard.
+
+### `/invoices/new` — Create invoice
+
+This will be the most complex form in the application.
+
+```text
+┌───────────────────────────────────────────────────────────┐
+│ New Invoice                                               │
+├───────────────────────────────────────────────────────────┤
+│ Client          [ Select client                      ▼ ]  │
+│ Project         [ Select project                     ▼ ]  │
+│                                                           │
+│ Invoice Number  [ Auto-generated ]                        │
+│ Issue Date      [ 01/08/2026 ]                            │
+│ Due Date        [ 31/08/2026 ]                            │
+│ Currency        [ EUR ▼ ]                                 │
+├───────────────────────────────────────────────────────────┤
+│ Line Items                                                │
+│                                                           │
+│ Description             Quantity    Rate      Amount      │
+│ [Development        ]   [10]       [60.00]    €600.00  ×  │
+│ [Design             ]   [ 4]       [50.00]    €200.00  ×  │
+│                                                           │
+│ + Add Line Item                                           │
+├───────────────────────────────────────────────────────────┤
+│                                  Subtotal     €800.00     │
+│                                  Tax [20%]    €160.00     │
+│                                  Total        €960.00     │
+├───────────────────────────────────────────────────────────┤
+│ Notes           [                                     ]   │
+│ Payment terms   [                                     ]   │
+├───────────────────────────────────────────────────────────┤
+│ Cancel                    Save Draft    Save & Mark Sent  │
+└───────────────────────────────────────────────────────────┘
+```
+
+### Expected behaviour
+
+- Selecting a client filters the available projects.
+- Selecting a project suggests its hourly rate.
+- The invoice number is generated automatically when saved.
+- The issue date defaults to today.
+- The due date is calculated from settings.
+- Line items can be added, removed and reordered.
+- Totals update immediately as values change.
+- Currency, tax and payment details inherit their defaults from settings.
+- The server validates and recalculates all financial values before saving.
+- The invoice and its line items are saved in one transaction.
+
+For the initial version, **Mark Sent** records that the freelancer has issued the invoice. Actual email delivery can be added later.
+
+### `/invoices/[id]` — Invoice details
+
+Displays a professional invoice preview containing:
+
+- Freelancer's business information.
+- Client billing details.
+- Invoice number.
+- Issue and due dates.
+- Project information.
+- Payment status.
+- Line items.
+- Subtotal, tax and total.
+- Notes and payment instructions.
+
+Available actions depend on the invoice status.
+
+| Action | Draft | Sent | Overdue | Paid | Cancelled |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Edit | ✓ | — | — | — | — |
+| Delete | ✓ | — | — | — | — |
+| Mark sent | ✓ | — | — | — | — |
+| Mark paid | — | ✓ | ✓ | — | — |
+| Cancel invoice | ✓ | ✓ | ✓ | — | — |
+| Print | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Duplicate | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Duplicating an invoice creates a new draft with a new invoice number.
+
+### `/invoices/[id]/edit` — Edit invoice
+
+Reuses the invoice creation form.
+
+Only draft invoices can be edited. This restriction must also be enforced on the server.
+
+### `/invoices/[id]/print` — Printable invoice
+
+A clean, print-friendly invoice page with:
+
+- No sidebar.
+- No application navigation.
+- A4-friendly layout.
+- Professional typography.
+- Print button.
+- Browser-based Save as PDF support.
+
+This provides PDF functionality without requiring a dedicated PDF generation library for the first version.
+
+---
+
+## 2.6 Settings — `/settings`
+
+Organise the settings page into three sections.
+
+### Business information
+
+- Business name.
+- Email.
+- Phone.
+- Address.
+- Tax registration number.
+
+### Invoice defaults
+
+- Default currency.
+- Default tax rate.
+- Default payment period.
+- Invoice number prefix.
+- Next invoice number.
+
+### Payment information
+
+- Bank details.
+- Payment instructions.
+- Default payment terms.
+
+Changes to settings should apply to newly created invoices while preserving previously issued invoices.
+
+---
+
+## 2.7 How the Pages Connect
+
+```mermaid
+flowchart TD
+    A[Dashboard] --> B[Clients]
+    A --> C[Projects]
+    A --> D[Invoices]
+    A --> E[Settings]
+
+    B --> B1[New Client]
+    B --> B2[Client Details]
+    B1 --> B2
+    B2 --> B3[Edit Client]
+
+    B2 --> C1[New Project]
+    B2 --> C2[Project Details]
+
+    C --> C1
+    C --> C2
+    C1 --> C2
+    C2 --> C3[Edit Project]
+
+    C2 --> D1[New Invoice]
+    C2 --> D2[Invoice Details]
+
+    D --> D1
+    D --> D2
+    D1 --> D2
+    D2 --> D3[Edit Invoice]
+    D2 --> D4[Print Invoice]
+
+    D2 --> C2
+    C2 --> B2
+```
+
+### Primary user journey
+
+```text
+Configure business settings
+          ↓
+Create a client
+          ↓
+Create a project
+          ↓
+Create an invoice
+          ↓
+Add line items
+          ↓
+Save as draft
+          ↓
+Print / Save as PDF
+          ↓
+Mark as sent
+          ↓
+Mark as paid
+          ↓
+Dashboard updates
+```
+
+Users should also be able to start directly from any main navigation section.
+
+---
+
+# 3. Recommended Application Architecture
+
+Before deciding the build order, I recommend establishing clear responsibilities throughout the application.
+
+| Layer | Responsibility |
+|---|---|
+| App Router pages | Routing and page composition |
+| Server Components | Reading data and rendering pages |
+| Client Components | Interactive forms, dialogs and live calculations |
+| Server Actions | Creating, updating and deleting records |
+| Data access layer | SQLite queries and transactions |
+| Validation layer | Validating user input |
+| Business logic | Invoice calculations, numbering and status rules |
+| Shared UI components | Consistent reusable interface elements |
+
+### Recommended technology choices
+
+| Concern | Recommendation |
+|---|---|
+| Framework | Next.js 16 App Router |
+| Language | TypeScript |
+| Database | SQLite |
+| Database driver | better-sqlite3 |
+| Database queries | Direct parameterised SQL |
+| Form validation | Zod |
+| Styling | Tailwind CSS |
+| UI components | shadcn/ui |
+| Icons | Lucide React |
+| Charts | Recharts |
+| PDF | Browser print functionality |
+| Unit testing | Vitest |
+| End-to-end testing | Playwright |
+
+I would keep the application server-first and introduce client-side components where interaction requires them.
+
+An ORM, global state management library and separate REST API are unnecessary for the initial scope.
+
+### SQLite deployment consideration
+
+Because better-sqlite3 uses a local database file, the application will need a Node.js runtime with persistent, writable storage.
+
+Suitable deployment environments include:
+
+- A local computer.
+- A VPS.
+- A self-hosted server.
+- A Docker container with a persistent volume.
+
+The database should live outside the publicly accessible application directory, with a backup strategy in place.
+
+---
+
+# 4. Recommended Build Order
+
+I recommend building the application in **eight phases**, with each phase producing something independently testable.
+
+## Phase 1 — Foundation and Database
+
+**Goal:** Establish a reliable application foundation.
+
+- Review the existing Next.js project.
+- Establish the folder structure.
+- Configure better-sqlite3.
+- Create the database connection.
+- Set up versioned database migrations.
+- Create all five tables.
+- Enable foreign keys.
+- Create database indexes.
+- Create development seed data.
+- Establish validation and error-handling conventions.
+- Add database and calculation tests.
+
+**Why first?** Every feature depends on the database structure and consistent access to data.
+
+**Completion criteria:** The application can initialise a fresh database and successfully read and write related records.
+
+## Phase 2 — Application Layout and Settings
+
+**Goal:** Establish the interface and business defaults.
+
+- Build the sidebar.
+- Build the main application layout.
+- Add responsive navigation.
+- Create reusable buttons, inputs, tables and dialogs.
+- Create loading, empty and error states.
+- Build the settings page.
+- Implement saving and retrieving settings.
+
+**Why second?** This establishes the visual conventions used throughout the application and provides the defaults invoices will need.
+
+**Completion criteria:** The freelancer can configure their business information and navigate the application.
+
+## Phase 3 — Client Management
+
+**Goal:** Complete the first CRUD feature.
+
+- Create client.
+- List clients.
+- Search clients.
+- View client details.
+- Edit client.
+- Delete client with confirmation.
+- Validate form submissions.
+- Test client management.
+
+**Why third?** Clients have no parent dependencies and provide a good starting point for establishing reusable CRUD patterns.
+
+**Completion criteria:** Full client management works with persistent data.
+
+## Phase 4 — Project Management
+
+**Goal:** Introduce relational data management.
+
+- Create projects linked to clients.
+- List and filter projects.
+- View project details.
+- Edit projects.
+- Manage project statuses.
+- Delete eligible projects.
+- Display projects on client details pages.
+- Enforce relationship constraints.
+
+**Why fourth?** Invoices require projects, and projects require clients.
+
+**Completion criteria:** Users can manage projects and navigate between projects and their clients.
+
+## Phase 5 — Invoice Creation and Calculations
+
+**Goal:** Build the core business functionality.
+
+I would divide this phase into three smaller milestones.
+
+### 5A — Invoice business logic
+
+- Monetary formatting.
+- Quantity handling.
+- Line item calculations.
+- Tax calculations.
+- Rounding rules.
+- Invoice numbering.
+- Due date calculation.
+- Unit tests for financial calculations.
+
+### 5B — Invoice form
+
+- Client and project selection.
+- Dynamic line items.
+- Live totals.
+- Tax configuration.
+- Payment terms.
+- Form validation.
+
+### 5C — Invoice persistence
+
+- Save invoice drafts.
+- Save line items transactionally.
+- Load existing invoices.
+- Edit draft invoices.
+- Delete draft invoices.
+- Handle failed transactions.
+
+**Why fifth?** This is the most complex feature and benefits from having the supporting entities, defaults and UI patterns already established.
+
+**Completion criteria:** A user can create, save, reopen and edit a complete invoice with accurate totals.
+
+## Phase 6 — Invoice Management and Printing
+
+**Goal:** Complete the invoicing workflow.
+
+- Invoice list.
+- Invoice search and filtering.
+- Invoice detail view.
+- Mark as sent.
+- Capture billing snapshots.
+- Mark as paid.
+- Automatic overdue detection.
+- Cancel invoices.
+- Duplicate invoices.
+- Printable invoice layout.
+- Save as PDF through the browser.
+- Display associated invoices on client and project pages.
+
+**Why sixth?** The invoice creation and storage logic should be reliable before adding status transitions and reporting.
+
+**Completion criteria:** A user can manage an invoice from draft through payment.
+
+## Phase 7 — Dashboard and Reporting
+
+**Goal:** Turn stored data into useful financial information.
+
+- Paid revenue calculations.
+- Outstanding balance calculations.
+- Overdue invoice calculations.
+- Active project count.
+- Recent invoices.
+- Overdue invoices.
+- Revenue chart.
+- Invoice status breakdown.
+- Links to filtered lists.
+
+**Why seventh?** The dashboard depends on data from every other major feature. Building it at this stage allows us to verify figures against actual application workflows.
+
+**Completion criteria:** Dashboard figures accurately reflect the underlying invoices and payments.
+
+## Phase 8 — Testing, Polish and Deployment
+
+**Goal:** Make the application reliable for everyday use.
+
+- End-to-end workflow tests.
+- Database constraint tests.
+- Financial edge-case tests.
+- Duplicate submission prevention.
+- Responsive layout improvements.
+- Accessibility checks.
+- Loading and error states.
+- Empty states.
+- Confirmation dialogs.
+- Database backup and restore.
+- Production build verification.
+- Deployment configuration.
+- Authentication and access protection before any public deployment.
+
+**Completion criteria:** The application is ready for regular use in its intended environment.
+
+---
+
+# 5. Build Roadmap Summary
+
+| Phase | Feature | Complexity | Priority |
+|---|---|---|---|
+| 1 | Database and foundation | Medium | Critical |
+| 2 | Layout and settings | Low–Medium | High |
+| 3 | Client management | Low | Critical |
+| 4 | Project management | Medium | Critical |
+| 5 | Invoice creation and calculations | High | Critical |
+| 6 | Invoice management and printing | High | Critical |
+| 7 | Dashboard and reporting | Medium | High |
+| 8 | Testing and deployment | Medium | Critical |
+
+```text
+Phase 1   Database Foundation
+              │
+Phase 2   Layout & Settings
+              │
+Phase 3   Clients
+              │
+Phase 4   Projects
+              │
+Phase 5   Invoice Creation
+              │
+Phase 6   Invoice Management
+              │
+Phase 7   Dashboard
+              │
+Phase 8   Testing & Deployment
+```
+
+---
+
+# 6. MVP Scope
+
+I recommend keeping the first version focused on the complete invoicing workflow.
+
+## Included in version 1
+
+- [x] Client management
+- [x] Project management
+- [x] Invoice management
+- [x] Multiple invoice line items
+- [x] Automatic invoice numbering
+- [x] Configurable tax rates
+- [x] Automatic total calculations
+- [x] Payment status tracking
+- [x] Automatic overdue detection
+- [x] Invoice duplication
+- [x] Search and filtering
+- [x] Printable invoices and PDF export
+- [x] Financial dashboard
+- [x] Business settings
+- [x] Persistent SQLite database
+
+## Recommended for future versions
+
+| Feature | Benefit |
+|---|---|
+| Email delivery | Send invoices directly to clients |
+| Partial payments | Track multiple payments against one invoice |
+| Recurring invoices | Automate regular billing |
+| Stripe integration | Accept online payments |
+| Time tracking | Generate invoices from tracked hours |
+| Expense tracking | Calculate profitability |
+| CSV export | Support accounting workflows |
+| Payment reminders | Follow up on overdue invoices |
+| Custom invoice branding | Add logos and invoice templates |
+| Quotes and estimates | Convert accepted quotes into invoices |
+| Multi-user support | Support multiple freelancers or teams |
+
+Partial payments would eventually introduce a separate `payments` table. For the MVP, a payment date and paid status are sufficient under the assumption that invoices are paid in full.
+
+---
+
+# 7. Decisions to Approve Before Development
+
+These are the assumptions I have made for the proposed implementation.
+
+| Decision | My recommendation |
+|---|---|
+| Application users | Single freelancer |
+| Authentication | Optional for local-only use, required before public deployment |
+| Database | SQLite with better-sqlite3 |
+| Data access | Direct SQL without an ORM |
+| Default currency | EUR, configurable |
+| Default payment period | 30 days |
+| Default tax | 0%, configurable |
+| Invoice numbering | INV-0001, INV-0002, etc. |
+| Invoice numbering allocation | When a draft is first saved |
+| Payment tracking | Full payments only |
+| Overdue status | Automatically calculated |
+| Invoice editing | Draft invoices only |
+| Invoice deletion | Draft invoices only |
+| PDF generation | Browser print to PDF |
+| Email delivery | Future version |
+| Interface | Responsive sidebar-based dashboard |
+
+Invoice numbering and issued-document requirements should also be checked against the applicable jurisdiction before using the application for official billing.
+
+---
+
+**My recommendation is to approve the five-table schema, 15-route page structure and eight-phase build order as the initial development plan.**
+
+Once approved, we can work through one phase at a time, verifying each phase before proceeding to the next.
+
+**No code has been written and no project files have been modified.**
