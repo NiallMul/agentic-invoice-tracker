@@ -1,0 +1,10 @@
+Based on the plan we just agreed on, create an AGENTS.md file at the project root. Include:
+ - A one-line description of the project
+ - The full tech stack
+ - The key commands: dev server, tests, lint
+ - The database schema we agreed on, summarized
+ - The page structure we agreed on
+ - A conventions section covering file structure and naming conventions for Next.js App Router
+ - An empty Critical Rules section - we'll fill this as we build
+
+Do not create other files.
