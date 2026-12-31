@@ -1,0 +1,11 @@
+Create a seed script at src/lib/seed.js that inserts realistic starting data:
+
+    - 4 clients with realistic names, companies and contact details
+    - 8 projects spread across the 4 clients with a mix of active and completes statuses and realistic hourly rates
+    - 12 invoices spread across the 8 projects, covering all 5 statuses: draft, sent, paid, overdue and void
+    - 2-4 line items per invoice with realistic descriptions, quantities and unit prices in cents
+    - Correct subtotal_cents and total_cents calculated from the line items --> omitted from prompt due to my version leaving these columns out
+    - Realistic invoice numbers, issue dates and due dates spread across the last 6 months
+
+The seed script should clear existing data before inserting so it is safe to run multiple times.
+Then run the seed script after creating it.

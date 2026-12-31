@@ -18,6 +18,8 @@ Run from the project root.
 | Development server | `npm run dev` | Configured |
 | Tests | `npm run test` | Planned. No test script is defined yet. |
 | Lint | `npm run lint` | Configured |
+| Run the database migration | `node src/lib/migrate.js` | Configured |
+| Reseed the database with starting data | `node src/lib/seed.js` | Configured. Replaces existing clients, projects, invoices and line items. |
 
 ## Planned database schema
 

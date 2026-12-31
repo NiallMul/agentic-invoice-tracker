@@ -1,0 +1,3 @@
+Update the Commands section in the AGENTS.md to add:
+    - node src/lib/migrate.js - run the database migration
+    - node src/lib/seed.js - reseed the database with starting data

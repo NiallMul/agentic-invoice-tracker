@@ -1,0 +1,4 @@
+npm install better-sqlite3
+
+npm install --save-dev @types/better-sqlite3
+
